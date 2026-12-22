@@ -19,14 +19,16 @@
                                 ┌──────────────┐  ┌─────────────────────┐
                                 │ PostgreSQL   │  │ Redis               │
                                 │ (Supabase)   │  │ cache · rate limits │
-                                └──────▲───────┘  │ Celery broker       │
-                                       │          └──────────┬──────────┘
-                                       │                     ▼
-                                       │            ┌─────────────────┐
-                                       └────────────│ Celery worker   │
-                                                    │ lottery draw ·  │
-                                                    │ email sending   │
-                                                    └─────────────────┘
+                                │ OLTP tables  │  │ Celery broker       │
+                                │ + analytics  │  └──────────┬──────────┘
+                                │   schema     │             ▼
+                                └──────▲───────┘  ┌──────────────────────────┐
+                                       │          │ Celery worker (1 inst.)  │
+                                       └──────────│ lottery draw · email     │
+                                                  │ Beat: expiry sweep 5 min │
+                                                  │ · analytics ETL 60 s     │
+                                                  │ · audit prune daily      │
+                                                  └──────────────────────────┘
 
   External: PayPal (sandbox checkout + webhooks) · Resend (email from mail.i-dolly-app.site)
             · S3-compatible storage (idol/product images)
@@ -60,7 +62,17 @@ Cross-cutting pieces:
   methods and depends only on Redis, so services can invalidate inside their own flows.
   `CacheService` (the read-through `get_cached_*` methods, which call services) inherits it and is
   only used by routers. That keeps imports one-directional.
-- **Background work goes through Celery:** the lottery draw and every transactional email.
+- **Background work goes through Celery:** the lottery draw and every transactional email, plus
+  three scheduled jobs run by Celery Beat embedded in the one worker. Each job is safe to run twice
+  (row locks, `SKIP LOCKED`, only acting on rows still in the state it looks for).
+- **Admission control:** a middleware keeps in-flight requests below the worker-thread count, so a
+  spike queues instead of deadlocking threads against the connection pool (bug #38). Past 10 s in
+  the queue a request gets 503 `server_busy`; the health check is exempt.
+- **One authorization module (`app/authz`):** every staff route declares a permission; the role →
+  permission matrix and the company check live in one place, and a contract test fails if a route
+  that needs a user declares none.
+- **Analytics outbox:** services add a `domain_events` row in the same transaction as a sale or a
+  lottery event; nothing reads OLTP tables for reports.
 
 ## Data flow
 
@@ -109,9 +121,13 @@ together:
    which refunds are issued against), the ticket `paid`, and increments `sold_quantity`, in one
    commit. A second caller finds a non-pending payment and does nothing.
 
-Known gaps in this flow: the PayPal capture call runs while the row locks are held, and a capture
-that succeeded at PayPal but failed to commit here isn't reconciled (backend `docs/bugs.md` #8). An
-abandoned PayPal checkout leaves the ticket `pending_payment` with no expiry (#12, #27).
+The capture is judged by the *capture's* status, not the order's: `DECLINED` fails the payment,
+`PENDING` keeps it pending, and if the seat or stock is gone by capture time the payment fails
+before anything is captured. A fan who backs out on PayPal, or checks out again, has the abandoned
+checkout cancelled, so it no longer blocks them.
+
+Known gap: the PayPal capture call runs while the row locks are held, and a capture that succeeded
+at PayPal but failed to commit here isn't reconciled (backend `docs/bugs.md` #8, #30).
 
 **Lottery draw** (`PUT /concerts/lottery-draw/{id}`): the router checks the manager's company,
 notifies the company's managers that a draw started, and enqueues
@@ -121,3 +137,25 @@ pending entries; runs the rank cascade (see [Business logic](business-logic.md#l
 and the campaigns `drawn`; commits once; then notifies the managers that it completed or failed.
 Full sequence diagram:
 [`database-design.md` §5.2](https://github.com/TranXuanAnh930/i-dolly-backend/blob/main/docs/database-design.md).
+
+**Analytics pipeline** (outbox → ETL → facts):
+
+```
+Checkout / draw (one transaction)
+  ├─ business writes (ticket paid, order confirmed, entry created or decided)
+  └─ INSERT domain_events (type, payload with what the facts need)        ← commits together
+                │
+Worker, every 60 s (Celery Beat)
+  BEGIN
+    SELECT … FROM domain_events WHERE processed_at IS NULL
+      ORDER BY id LIMIT 500 FOR UPDATE SKIP LOCKED
+    for each event: INSERT … ON CONFLICT DO UPDATE SET col = col + EXCLUDED.col   (analytics.fact_*)
+    UPDATE domain_events SET processed_at = now()
+  COMMIT                                                                    ← exactly once
+                │
+GET /analytics/concerts/{id}  → reads only analytics.fact_*  (company-scoped)
+```
+
+Facts are keyed by Japan day and lag purchases by up to one ETL interval. Why it's built this way:
+[Engineering decisions](engineering-decisions.md#analytics).
+

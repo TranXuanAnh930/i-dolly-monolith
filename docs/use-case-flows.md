@@ -113,8 +113,8 @@ A manager can only do this for their own company; an admin can do it for any com
    `processing` to `shipped` and sends the fan an `order_shipped` notification. Managers can only
    ship orders containing their company's products.
 
-Known gap: shipping doesn't yet check that the order was actually paid, so an unpaid PayPal order
-can be marked shipped (backend `docs/bugs.md` #26).
+Only paid orders can be shipped: an order whose payment is still pending, failed or cancelled is
+rejected with 409 `order_not_paid` (backend `docs/bugs.md` #26, fixed in 1.5.0).
 
 ### 7. Ask a question → instant FAQ answer → contact form
 
