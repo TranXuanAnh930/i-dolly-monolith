@@ -2,79 +2,89 @@
 
 [← Back to README](../README.md)
 
+As of release **1.6.0** (2026-12-22) of both apps. The submodules hold the current, detailed lists:
+the backend's [`docs/project_status.md`](https://github.com/TranXuanAnh930/i-dolly-backend/blob/main/docs/project_status.md)
+and its bug backlog [`docs/bugs.md`](https://github.com/TranXuanAnh930/i-dolly-backend/blob/main/docs/bugs.md).
+This is a portfolio project, not a system under continuous production traffic — treat it
+accordingly.
+
 ## Known limitations
 
-Read each submodule's own current list rather than trusting a summary here — start with
-[`i-dolly-backend/README.md#known-limitations`](https://github.com/TranXuanAnh930/i-dolly-backend#known-limitations),
-its `docs/project_status.md` and its bug backlog `docs/bugs.md`. In short: this is a portfolio
-project, not a system under continuous production traffic — treat it accordingly.
-
-One specific gap worth naming directly rather than leaving buried in that list: **no sweep job for
-expired unpaid lottery-won tickets.** A fan who wins and never pays before `payment_deadline_at`
-should have that reserved seat released back to the pool — nothing does this on a schedule today.
-The deadline is only checked lazily, when the winner tries to pay (`checkout_won_ticket`, or PayPal
-payment finalization); a winner who never comes back keeps the seat reserved indefinitely. Full
-detail: `i-dolly-backend/docs/project_status.md` §8.
+- **PayPal capture under row locks, no reconciliation** (#8, #30). The PayPal calls run while the
+  rows are locked, and a capture that succeeded at PayPal but failed to commit here isn't
+  reconciled. It needs a design (recovery, reconciliation, applying webhook events instead of
+  re-capturing), so it's tracked, not patched. PayPal runs in sandbox mode.
+- **The lottery draw is O(entries × preferences)** (#24). Fine at demo scale; measured, not yet
+  optimized.
+- **The free web service sleeps** after 15 minutes without traffic, so the first request can take
+  about a minute. The worker is paid and always on, so the scheduled jobs keep running.
+- **Analytics start at 1.6.0.** The outbox didn't exist before, so earlier sales aren't in the
+  facts (no backfill from OLTP rows yet), and refunds aren't events yet.
+- **After deploying 1.6.0, each company needs an owner named** by an admin; until then nobody can
+  invite people or manage a team (existing managers keep working as editors).
+- **Contact form:** questions are saved and confirmed by email, but staff can't read them in the
+  app yet, and the AI answers haven't been run against the real Claude API.
 
 ## How it's verified
 
-- **Unit tests** (440+): services tested with mocked sessions and an in-memory fake Redis.
-- **Integration tests** (~250): the real HTTP stack against real Postgres and Redis, run on a
-  freshly migrated test database — including RBAC and company-scoping checks, and race tests that
-  run two transactions at once: concurrent checkouts, concurrent draws, and a lottery apply or
-  ranking change racing a draw. The race tests are checked to fail when the lock they rely on is
-  removed.
-- **CI:** lint plus the full suite on pushes and pull requests to `main` (and `develop`).
-- **Live checks** on the deployed domains (certificates, redirects, CORS).
+- **Backend:** 879 unit tests (mocked sessions, an in-memory fake Redis) and 677 integration tests
+  on the real HTTP stack against real Postgres and Redis, on a freshly migrated database. They
+  include race tests that run two transactions at once (checkouts, draws, applies racing a draw,
+  the expiry sweep racing late payments, concurrent ETL runs), each checked to fail when the lock
+  it relies on is removed; a migration round trip (every migration down to an empty database and
+  back up); and a contract test that fails when a staff route declares no permission.
+- **Frontend:** 155 unit tests (Vitest), 95 end-to-end tests against a mocked API (Playwright),
+  and a live end-to-end suite against a real backend (purchases, the RBAC flows, analytics).
+- **Load:** the backend's [`benchmark/`](https://github.com/TranXuanAnh930/i-dolly-backend/tree/main/benchmark)
+  runs rate-limit, cached-read and checkout-contention scenarios with pass/fail checks (no
+  overselling, exact rate-limit budgets). Latest: about 650 cached reads/s at p99 about 300 ms;
+  400 simultaneous buyers with 0 errors.
+- **CI:** both repositories run lint and their suites on every pull request; the backend also
+  uploads coverage to Codecov.
+- **How fixes are checked:** a fix's test is run against the old code and must fail first.
 
 ## Open issues
 
-Tracked in the backend's [`docs/bugs.md`](https://github.com/TranXuanAnh930/i-dolly-backend/blob/main/docs/bugs.md),
-in priority order:
+Three open items in the backend's [`docs/bugs.md`](https://github.com/TranXuanAnh930/i-dolly-backend/blob/main/docs/bugs.md)
+(40 closed):
 
 | Area | Issue | Status |
 |---|---|---|
-| Security | IP-based rate limits can be bypassed with a forged `X-Forwarded-For` (#7) | Fix planned (`docs/plans/rate-limit-client-ip.md`) |
-| Data integrity | Deleting a product removes its lines from past orders (#2) | Open |
-| Orders | Cancelling an order doesn't restock or refund (#14); cancelled orders still count toward the resale cap (#13) | Open |
-| Payments | PayPal capture runs while row locks are held, and a capture that succeeded but didn't commit isn't reconciled (#8) | Needs design |
-| Payments | Abandoned PayPal checkouts stay `pending` with no expiry: a direct-sale ticket blocks the fan from buying again (#12), orders clutter history (#27), and unpaid orders can be marked shipped (#26) | Deferred, to be fixed together |
-| Resilience | If Redis is down, cached pages return 500 (#11) | Needs design |
-| Auth | Changing a password doesn't end other sessions; reset links are reusable until they expire; refresh tokens are stored in plain text (#18–#20) | Open |
+| Payments | PayPal capture runs under row locks; a capture that succeeded but didn't commit isn't reconciled; the capture half of #36 (a PayPal error at capture is a bare 500) (#8) | Needs design |
+| Payments | PayPal `create_order` runs under row locks at checkout (#30) | With #8 |
+| Performance | The lottery draw is O(entries × preferences) (#24) | Open, not urgent |
 
-Recently fixed: duplicate shipping-status rows per order, deleting another user's cart items,
-lottery applications outside the entry window, ranking changes that broke the draw, a fan winning
-twice in one tier, route handlers blocking the event loop, `DEBUG` defaulting to on, cart price
-drift, confirmation emails sent before the commit, and PayPal webhook events that crashed the
-handler.
+**Closed since 1.5.0, among others:** a spike of ~50 requests stalling the whole API (#38, found by
+load testing); a late PayPal capture leaving a lottery payment pending (#37); five access holes
+found while planning the RBAC redesign, among them a manager whose company was deleted seeing every
+company's orders (#39–#43). **Closed in 1.5.0:** forged `X-Forwarded-For` bypassing rate limits
+(#7), hard-deleted products erasing order history (#2), Redis outages taking the site down (#11),
+abandoned PayPal checkouts locking fans out (#12, #27), unpaid orders being shippable (#26),
+cancelled orders using up the resale cap (#13), password changes not ending sessions (#18),
+reusable reset links (#19), plain-text refresh tokens (#20), and PayPal captures judged by the
+order's status instead of the capture's (#32).
 
 ## Future work
 
-Flagged as planned, not started — named here rather than designed speculatively:
+Named here rather than designed speculatively:
 
-- **OLAP migration** — the ETL/analytics pipeline flagged as not-yet-started in
-  `i-dolly-backend/docs/project_status.md` §5: an event-sourced outbox (`domain_events`: type,
-  payload, occurred_at, processed) written in the same transaction as each business event (ticket
-  purchases, lottery entries/draws, payment/shipment status changes), transformed downstream into
-  analytics-friendly fact tables (`fact_sales_by_concert`, `fact_lottery_conversion`,
-  `fact_fan_activity`) — either a separate schema in the same Postgres instance or a dedicated OLAP
-  store, depending on scope once the OLTP shape settles further.
-- **Go benchmarking** — a standalone Go load-testing tool against the FastAPI backend, to get real
-  concurrent-throughput/latency numbers (checkout's stock-lock contention, the lottery draw, the
-  rate limiter under burst traffic) rather than relying on `pytest`'s correctness-only coverage.
-  Not started; which endpoints and load profile to target is still undecided.
-- **Scheduled clean-up jobs** — expire unpaid lottery wins and abandoned PayPal checkouts on a
-  schedule (Celery Beat), instead of relying on the lazy checks described above.
+- **PayPal reconciliation (#8, #30)** — the design above, and a working sandbox key to test it
+  end to end.
+- **Money as integer yen** — amounts are `float` today; the rounding is pinned by tests on both
+  sides, but integers are the right type.
+- **Expire abandoned direct-sale PayPal checkouts on a schedule** — they're cancelled when the fan
+  comes back or checks out again; a sweep (like the lottery one) would close the rest.
+- **The deeper fix behind #38** — ending the auth transaction before the handler runs, so a waiting
+  request holds no pooled connection at all. Admission control made it unnecessary at current load.
+- **Remove the deprecated `POST /profile/make-admin` and `/profile/create-manager`** (one release
+  after 1.6.0), and the last RBAC migration step (M7) that waits on it.
 - **Event reminders** — remind ticket holders before their concert. The `event_reminder`
-  notification type already exists in the backend, but nothing sends it yet; it needs a scheduled
-  job that finds upcoming concerts and notifies each fan holding a paid ticket, in-app and possibly
-  by email. How far ahead to remind, and on which channels, is still undecided.
-<<<<<<< HEAD
+  notification type already exists, but nothing sends it yet; it fits the existing Beat schedule.
+  How far ahead to remind, and on which channels, is still undecided.
 - **Contact (お問い合わせ): the staff side.** The form itself is built: questions are saved, the
   sender gets a confirmation through Resend, and an instant answer from the FAQ comes first (see
-  [use case flow 7](use-case-flows.md#7-ask-a-question--instant-faq-answer--contact-form)). It
-  isn't merged or deployed yet, and the AI answers haven't been run against the real Claude API.
-  Still missing:
+  [use case flow 7](use-case-flows.md#7-ask-a-question--instant-faq-answer--contact-form)). Still
+  missing:
   - **Getting inquiries to a person.** Nobody is notified when one arrives and there's no staff
     view. One option is forwarding to an address on `i-dolly-app.site` (for example
     `support@i-dolly-app.site`) through Cloudflare Email Routing, which can receive and forward
@@ -83,11 +93,3 @@ Flagged as planned, not started — named here rather than designed speculativel
   - **FAQ policies.** Refunds, ticket transfers, venue entry, shipping fees and payment methods
     aren't decided anywhere yet, so the FAQ (and therefore the AI) can't answer them.
   - **A Japanese confirmation email.** It's English-only today, like every other email.
-=======
-- **Getting contact inquiries to staff** — the contact form (お問い合わせ) itself is built (see
-  Overview), but inquiries are only saved to the database: there's no staff-facing read path, and
-  nobody is notified when one arrives. One option is forwarding each inquiry to an address on
-  `i-dolly-app.site` (for example `support@i-dolly-app.site`) through Cloudflare Email Routing,
-  which can receive and forward mail for the domain but can't send it. Which route to take, and
-  the address, are still undecided.
->>>>>>> 234c0b4389bdc4df614b66e2fa1dfa3b37c2124f

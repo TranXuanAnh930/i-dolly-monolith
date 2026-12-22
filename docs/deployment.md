@@ -12,7 +12,7 @@ this page is the map.
 |---|---|---|
 | Frontend (Vue SPA) | Vercel | `https://i-dolly-app.site` (`www.` redirects to it) |
 | API (FastAPI) | Render web service, Docker | `https://api.i-dolly-app.site` (docs at `/docs`) · free plan |
-| Celery worker | Render background worker, same Docker image | starter plan (Render has no free workers) |
+| Celery worker | Render background worker, same Docker image | starter plan, about $7/month (Render has no free workers) · **one instance**: it runs Celery Beat for the scheduled jobs |
 | Redis | Render Key Value | free plan · cache, rate limits, Celery broker |
 | PostgreSQL | Supabase | session pooler connection |
 | Images | S3-compatible bucket | `STORAGE_BACKEND=s3` |
@@ -22,9 +22,15 @@ this page is the map.
 | AI answers (contact page) | Anthropic Claude API | Claude Haiku 4.5 · optional |
 
 - **Backend**: the Docker image runs `alembic upgrade head` before starting uvicorn, so every
-  deploy applies pending migrations first. The worker runs the same image with a Celery command
-  and needs the same database, Redis and email settings as the API. See
+  deploy applies pending migrations first. The worker runs the same image with
+  `celery worker --beat` and needs the same database, Redis and email settings as the API. Beat
+  runs the lottery-win expiry sweep (5 min), the analytics ETL (60 s) and the audit prune (daily);
+  keep the worker at one instance (a second would run each job twice, which is harmless but
+  wasteful). The worker with Beat uses about 164 MB of its 512 MB. See
   `i-dolly-backend/docs/deployment.md`.
+- **Cost**: the worker is the only paid piece (about $7/month, billed per second); the web
+  service, Key Value and the Hobby workspace are free, and Postgres is on Supabase's free tier.
+  The scheduled jobs and the analytics schema added nothing to the bill.
 - **Frontend**: Vercel — `vercel.json` rewrites every route to `index.html` for client-side
   routing; the deployed API URL is supplied at build time via `VITE_API_URL`, so changing it needs
   a redeploy.
@@ -67,8 +73,12 @@ All web records are **DNS only** (grey cloud): Vercel and Render issue their own
   service containers, coverage uploaded to Codecov) on pushes and pull requests to `main`. After
   both pass on `main`, it calls Render's deploy hook if the `RENDER_DEPLOY_HOOK` secret is set.
   Render is also configured to redeploy on every commit to `main`.
-- **Frontend:** no CI workflow of its own; Vercel builds and deploys through its Git
-  integration.
+- **Frontend:** GitHub Actions runs lint, the unit tests, the build and the mocked Playwright
+  suite on pushes and pull requests to `main` and `develop`; Vercel builds and deploys through its
+  Git integration.
+- **Releases:** work lands on `develop`; a release is one `release X.Y.Z` merge to `main` in each
+  repo, backend first (its migrations run on deploy), then frontend. Each repo's `CHANGELOG.md`
+  carries the upgrade checklist for that release.
 
 ## Things to know
 

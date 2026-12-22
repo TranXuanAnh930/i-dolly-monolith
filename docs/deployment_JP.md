@@ -12,7 +12,7 @@
 |---|---|---|
 | フロントエンド（Vue SPA） | Vercel | `https://i-dolly-app.site`（`www.` はここにリダイレクト） |
 | API（FastAPI） | Render Web サービス、Docker | `https://api.i-dolly-app.site`（ドキュメントは `/docs`）· 無料プラン |
-| Celery ワーカー | Render バックグラウンドワーカー、同じ Docker イメージ | Starter プラン（Render には無料のワーカーがない） |
+| Celery ワーカー | Render バックグラウンドワーカー、同じ Docker イメージ | Starter プラン、月約 $7（Render には無料のワーカーがない）· 定期ジョブのために Celery Beat を実行するので **1 インスタンス** |
 | Redis | Render Key Value | 無料プラン · キャッシュ、レート制限、Celery ブローカー |
 | PostgreSQL | Supabase | セッションプーラー接続 |
 | 画像 | S3 互換バケット | `STORAGE_BACKEND=s3` |
@@ -21,9 +21,13 @@
 | 決済 | PayPal | サンドボックスモード |
 
 - **バックエンド**: Docker イメージは uvicorn の起動前に `alembic upgrade head` を実行するため、
-  デプロイのたびに未適用のマイグレーションが先に適用されます。ワーカーは同じイメージを Celery コマンドで
-  実行し、API と同じデータベース、Redis、メールの設定が必要です。
-  `i-dolly-backend/docs/deployment.md` を参照してください。
+  デプロイのたびに未適用のマイグレーションが先に適用されます。ワーカーは同じイメージを
+  `celery worker --beat` で実行し、API と同じデータベース、Redis、メールの設定が必要です。Beat は抽選の当選の
+  失効スイープ（5 分）、分析の ETL（60 秒）、監査ログの整理（毎日）を実行します。ワーカーは 1 インスタンスの
+  ままにしてください（2 つ目があると各ジョブが 2 回実行されます。害はありませんが無駄です）。Beat 付きの
+  ワーカーは 512 MB のうち約 164 MB を使います。`i-dolly-backend/docs/deployment.md` を参照してください。
+- **費用**: 有料なのはワーカーだけです（月約 $7、秒単位の課金）。Web サービス、Key Value、Hobby
+  ワークスペースは無料で、Postgres は Supabase の無料枠です。定期ジョブと分析のスキーマで料金は増えていません。
 - **フロントエンド**: Vercel — `vercel.json` はクライアントサイドルーティングのためにすべてのルートを
   `index.html` にリライトします。デプロイ先の API URL はビルド時に `VITE_API_URL` で渡されるため、
   変更するには再デプロイが必要です。
@@ -65,7 +69,11 @@ Web 用のレコードはすべて **DNS only**（グレーの雲）です: Verc
   （Postgres と Redis のサービスコンテナを使用し、カバレッジを Codecov にアップロード）を実行します。
   `main` で両方が通った後、`RENDER_DEPLOY_HOOK` シークレットが設定されていれば Render のデプロイフックを
   呼び出します。Render も `main` へのコミットごとに再デプロイするよう設定されています。
-- **フロントエンド:** 独自の CI ワークフローはなく、Vercel が Git 連携を通じてビルドとデプロイを行います。
+- **フロントエンド:** GitHub Actions が `main` と `develop` への push とプルリクエストで、lint、ユニットテスト、
+  ビルド、モックの Playwright スイートを実行します。Vercel が Git 連携を通じてビルドとデプロイを行います。
+- **リリース:** 作業は `develop` に入り、リリースは各リポジトリでの `main` への `release X.Y.Z` のマージ 1 つです。
+  先にバックエンド（デプロイ時にマイグレーションが実行される）、その後フロントエンド。各リポジトリの
+  `CHANGELOG.md` に、そのリリースのアップグレード手順があります。
 
 ## 注意事項
 

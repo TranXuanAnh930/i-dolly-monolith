@@ -19,14 +19,16 @@
                                 ┌──────────────┐  ┌─────────────────────┐
                                 │ PostgreSQL   │  │ Redis               │
                                 │ (Supabase)   │  │ cache · rate limits │
-                                └──────▲───────┘  │ Celery broker       │
-                                       │          └──────────┬──────────┘
-                                       │                     ▼
-                                       │            ┌─────────────────┐
-                                       └────────────│ Celery worker   │
-                                                    │ lottery draw ·  │
-                                                    │ email sending   │
-                                                    └─────────────────┘
+                                │ OLTP tables  │  │ Celery broker       │
+                                │ + analytics  │  └──────────┬──────────┘
+                                │   schema     │             ▼
+                                └──────▲───────┘  ┌──────────────────────────┐
+                                       │          │ Celery worker (1 inst.)  │
+                                       └──────────│ lottery draw · email     │
+                                                  │ Beat: expiry sweep 5 min │
+                                                  │ · analytics ETL 60 s     │
+                                                  │ · audit prune daily      │
+                                                  └──────────────────────────┘
 
   外部サービス: PayPal（サンドボックス決済 + Webhook）· Resend（mail.i-dolly-app.site からのメール送信）
               · S3 互換ストレージ（アイドル／商品画像）
@@ -59,7 +61,16 @@
   メソッドを持ち、Redis にのみ依存するため、サービスは自身の処理の中でキャッシュを無効化できます。
   `CacheService`（サービスを呼び出すリードスルーの `get_cached_*` メソッド）はこれを継承し、
   ルーターからのみ使用されます。これによりインポートの方向が一方向に保たれます。
-- **バックグラウンド処理は Celery 経由:** 抽選処理とすべてのトランザクションメール。
+- **バックグラウンド処理は Celery 経由:** 抽選処理とすべてのトランザクションメール、さらに 1 つのワーカーに
+  内蔵した Celery Beat が実行する 3 つの定期ジョブ。どのジョブも 2 回実行しても安全です（行ロック、
+  `SKIP LOCKED`、対象の状態のままの行にだけ作用）。
+- **流入制御:** ミドルウェアが処理中のリクエストをワーカースレッド数より少なく保つので、アクセスが急増しても
+  スレッドと接続プールがデッドロックせず、リクエストは並んで待ちます（バグ #38）。10 秒以上待つと
+  503 `server_busy` になります。ヘルスチェックは対象外です。
+- **1 つの認可モジュール（`app/authz`）:** スタッフ用のルートはすべて権限を宣言し、ロールから権限への対応と
+  事務所の確認は 1 か所にあります。ユーザーを必要とするルートが権限を宣言していないと、契約テストが失敗します。
+- **分析のアウトボックス:** サービスは、販売や抽選のイベントと同じトランザクションで `domain_events` に行を
+  追加します。レポートのために OLTP のテーブルを読むものはありません。
 
 <a id="data-flow"></a>
 ## データフロー
@@ -107,10 +118,13 @@ Frontend → FastAPI router
    `sold_quantity` をインクリメントするまでを 1 回のコミットで行います。2 番目の呼び出し元は
    pending でない支払いを見つけ、何もしません。
 
-このフローの既知の課題: PayPal のキャプチャ呼び出しが行ロックを保持したまま実行されること、
-また PayPal 側ではキャプチャが成功したがこちら側でコミットに失敗した場合に照合されないこと
-（バックエンド `docs/bugs.md` #8）。放棄された PayPal 決済ではチケットが有効期限なしで
-`pending_payment` のまま残ります（#12、#27）。
+キャプチャの成否は、注文ではなく *キャプチャ自体* のステータスで判断します: `DECLINED` は決済を失敗にし、
+`PENDING` は pending のまま残し、キャプチャの時点で席や在庫がなくなっていれば、何もキャプチャする前に決済を
+失敗にします。PayPal で取りやめたファンや、もう一度購入手続きをしたファンの放置された購入手続きはキャンセル
+されるので、もう妨げになりません。
+
+既知の課題: PayPal のキャプチャ呼び出しが行ロックを保持したまま実行されること、また PayPal 側ではキャプチャが
+成功したがこちら側でコミットに失敗した場合に照合されないこと（バックエンド `docs/bugs.md` #8、#30）。
 
 **抽選処理**（`PUT /concerts/lottery-draw/{id}`）: ルーターはマネージャーの所属会社を確認し、
 その会社のマネージャーに抽選開始を通知して、`app.tasks.lottery.draw_lottery` をキューに入れます。
@@ -120,3 +134,25 @@ Frontend → FastAPI router
 キャンペーンを `drawn` にして、1 回だけコミットします。その後、完了または失敗をマネージャーに通知します。
 シーケンス図の全体:
 [`database-design.md` §5.2](https://github.com/TranXuanAnh930/i-dolly-backend/blob/main/docs/database-design.md)。
+
+**分析のパイプライン**（アウトボックス → ETL → ファクト）:
+
+```
+購入手続き／抽選（1 つのトランザクション）
+  ├─ ビジネスの書き込み（チケットの支払い、注文の確定、応募の作成や結果）
+  └─ INSERT domain_events（種類、ファクトに必要なものを持つペイロード）   ← 一緒にコミット
+                │
+ワーカー、60 秒ごと（Celery Beat）
+  BEGIN
+    SELECT … FROM domain_events WHERE processed_at IS NULL
+      ORDER BY id LIMIT 500 FOR UPDATE SKIP LOCKED
+    各イベント: INSERT … ON CONFLICT DO UPDATE SET col = col + EXCLUDED.col   (analytics.fact_*)
+    UPDATE domain_events SET processed_at = now()
+  COMMIT                                                                    ← ちょうど 1 回
+                │
+GET /analytics/concerts/{id}  → analytics.fact_* だけを読む（事務所スコープ）
+```
+
+ファクトは日本時間の日付をキーにし、購入から最大で ETL の 1 間隔遅れます。この形にした理由:
+[設計判断](engineering-decisions_JP.md#analytics)。
+
