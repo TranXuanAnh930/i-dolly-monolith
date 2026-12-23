@@ -15,6 +15,8 @@
 
 **本番システムではありません。** 未完成の部分はドキュメントに明記しています
 （[現状とロードマップ](docs/status-and-roadmap_JP.md)）。現在のリリース: **1.6.0**（両アプリ）。
+**PayPal は Sandbox 環境のみで動作**し、照合処理は未実装です。PayPal 側で成功したキャプチャが
+こちらでコミットできなかった場合、自動では復旧されません。
 
 **🚀 ライブデモ** — [i-dolly-app.site](https://i-dolly-app.site) · API
 [api.i-dolly-app.site](https://api.i-dolly-app.site) · [API ドキュメント](https://api.i-dolly-app.site/docs)
@@ -36,7 +38,7 @@ API は Render の無料プランで動いており、15 分アクセスがな�
 | 問題 | 判断 | 裏付け |
 |---|---|---|
 | 何百人ものファンが同じ秒に同じ券種を買う | [決まった順序の行ロックと、ロック下でのルールの再確認](docs/engineering-decisions_JP.md#concurrency)、さらに [お金と席のルールすべての背後に Postgres のトリガー](docs/engineering-decisions_JP.md#rules-enforced-twice) | 25 席に 200 人 → ちょうど 25 件が売れ、175 件が `sold_out`。ロックを外すと競合テストが失敗 |
-| 約 50 件のリクエストの集中で API 全体が止まった（負荷テストで発見） | プールを大きくするのではなく、[ワーカースレッド数未満に抑える流入制御](docs/engineering-decisions_JP.md#sync-handlers) | 同時に 100 / 200 / 400 人: HTTP 500 が 80 件からエラー 0 に、p99 は 2 秒未満 |
+| 約 50 件のリクエストの集中で API 全体が止まった（負荷テストで発見） | プールを大きくするのではなく、[ワーカースレッド数未満に抑える流入制御](docs/engineering-decisions_JP.md#sync-handlers) | 同時に 100 / 200 / 400 人: HTTP 500 が 80 件からエラー 0 に、400 人時の p99 は 1.9 秒 |
 | レポートが購入手続きを遅くしてはいけない | `analytics` スキーマへの [トランザクションアウトボックス + exactly-once の ETL](docs/engineering-decisions_JP.md#analytics) | 300 件のイベントに 4 つの並行 ETL で各イベントを 1 回だけ集計。一括の途中で落ちても中途半端なファクトは残らない |
 | 粗いロールとコピーされたスコープの確認が、本当のデータ漏えいを隠していた | [権限はコードに、事務所ロールは 2 つの列に、デフォルト拒否の契約テスト](docs/engineering-decisions_JP.md#authorization) | owner / editor / viewer、招待、監査ログ。権限のないルートは CI で失敗 |
 | PayPal は、お金が動いていなくても「COMPLETED」と言うことがある | [注文ではなくキャプチャで判断](docs/engineering-decisions_JP.md#paypal-capture)、[イベントの台帳ではなくドメインから得る冪等性](docs/engineering-decisions_JP.md#webhooks) | `PENDING` のキャプチャは pending のまま（UI では「処理中」）。重複した Webhook は何もしない |

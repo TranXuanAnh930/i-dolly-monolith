@@ -16,6 +16,8 @@ analytics, scheduled jobs, the load tests, and the fixes in the bug log.
 
 **Not a production system,** and the docs say plainly what's unfinished
 ([Status and roadmap](docs/status-and-roadmap.md)). Current release: **1.6.0** (both apps).
+**PayPal runs in sandbox mode only,** and reconciliation isn't built yet: a capture that succeeds at
+PayPal but fails to commit here isn't recovered automatically.
 
 **🚀 Live demo** — [i-dolly-app.site](https://i-dolly-app.site) · API
 [api.i-dolly-app.site](https://api.i-dolly-app.site) · [API docs](https://api.i-dolly-app.site/docs)
@@ -37,7 +39,7 @@ trade-offs: [Engineering decisions](docs/engineering-decisions.md).
 | Problem | Decision | Evidence |
 |---|---|---|
 | Hundreds of fans hit the same tier at the same second | [Row locks in a fixed order, business rules re-checked under the lock](docs/engineering-decisions.md#concurrency), and a [Postgres trigger behind every money/seat rule](docs/engineering-decisions.md#rules-enforced-twice) | 200 buyers for 25 seats → exactly 25 sold, 175 `sold_out`; race tests fail when a lock is removed |
-| A spike of ~50 requests froze the whole API (found by load testing) | [Admission control below the worker-thread count](docs/engineering-decisions.md#sync-handlers) instead of a bigger pool | 100 / 200 / 400 simultaneous buyers: from 80 HTTP 500s to 0 errors, p99 under 2 s |
+| A spike of ~50 requests froze the whole API (found by load testing) | [Admission control below the worker-thread count](docs/engineering-decisions.md#sync-handlers) instead of a bigger pool | 100 / 200 / 400 simultaneous buyers: from 80 HTTP 500s to 0 errors, p99 1.9 s at 400 |
 | Reports shouldn't slow down checkout | [Transactional outbox + exactly-once ETL](docs/engineering-decisions.md#analytics) into an `analytics` schema | 4 concurrent ETL runs over 300 events count each once; a crash mid-batch leaves no partial facts |
 | Coarse roles and copy-pasted scope checks hid real data leaks | [Permissions in code, company roles in two columns, deny-by-default contract test](docs/engineering-decisions.md#authorization) | Owner / editor / viewer, invitations, audit log; a route without a permission fails CI |
 | PayPal can say "COMPLETED" while the money hasn't moved | [Judge the capture, not the order](docs/engineering-decisions.md#paypal-capture); [idempotency from the domain, not an event ledger](docs/engineering-decisions.md#webhooks) | `PENDING` captures stay pending ("processing" in the UI); duplicate webhooks are no-ops |
