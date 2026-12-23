@@ -98,7 +98,7 @@ query and checked in one authorization module, not just hidden in the UI. Detail
 | Auth | JWT (python-jose, HS256), bcrypt via passlib |
 | Integrations | PayPal REST API (httpx), Resend, boto3 for S3-compatible storage, Anthropic Claude API (`anthropic` SDK, Claude Haiku 4.5) |
 | Tests and CI | pytest — unit tests with an in-memory fake Redis, integration tests against real Postgres and Redis, a migration round trip; ruff; GitHub Actions; Codecov. Frontend: Vitest, Playwright (mocked and live). Load testing: `benchmark/` (httpx, asyncio) |
-| Frontend | Vue 3, Vite 5, Pinia, Vue Router 4, vue-i18n (`en`/`ja`), Axios, Sass |
+| Frontend | Vue 3, TypeScript (services, stores and the money pages; the other components are still JavaScript), Vite 5, Pinia, Vue Router 4, vue-i18n (`en`/`ja`), Axios, Sass |
 | Hosting | Render (API, Celery worker, Key Value/Redis), Supabase, Vercel, Cloudflare DNS |
 
 Full detail: [`i-dolly-backend/README.md`](https://github.com/TranXuanAnh930/i-dolly-backend#readme)

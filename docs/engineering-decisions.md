@@ -5,7 +5,8 @@
 The backend README covers *what's* built; these are the *why* behind the choices a reviewer
 skimming the code might otherwise read as either over- or under-engineered. Each one says what the
 problem was, what was decided, what it costs, and what proves it works. Numbers are from the
-test suites and the load-test tool as of release 1.6.0.
+test suites and the load-test tool as of release 1.7.0; the load tests were last run
+for 1.6.0.
 
 **Data correctness under concurrency**
 - [One row-locking pattern for money and seats](#concurrency)
@@ -24,6 +25,7 @@ test suites and the load-test tool as of release 1.6.0.
 **Payments**
 - [Webhooks: idempotency from the domain, not an event ledger](#webhooks)
 - [Judge a PayPal capture by the capture, not the order](#paypal-capture)
+- [Money is whole yen, not `float` or `Decimal`](#integer-yen)
 
 **Data pipeline**
 - [Analytics: a transactional outbox and an exactly-once ETL](#analytics)
@@ -35,6 +37,7 @@ test suites and the load-test tool as of release 1.6.0.
 - [Contact form and AI answers](#contact-form)
 
 **How the decisions are checked**
+- [The frontend's API types come from the backend's schema](#api-types)
 - [Tests that must fail on the old code](#testing)
 
 ---
@@ -243,6 +246,27 @@ Two related rules: if the goods are gone by capture time (tier sold out, product
 sale), the payment fails *before* anything is captured, so no money moves; and a PayPal outage at
 checkout answers 502 `payment_gateway_unavailable` with nothing created, instead of a bare 500.
 
+<a id="integer-yen"></a>
+## Money is whole yen, not `float` or `Decimal`
+
+Prices were `float`. Rounding hid it, until an order page showed ¥34 for a line that was charged ¥33
+(#44): checkout taxes the line (2 × ¥15 = ¥30 → ¥33), while the page multiplied the taxed unit price
+(¥17 × 2). Yen has no smaller unit, so the exact type is an integer: every amount is `INTEGER` or
+`BIGINT` in Postgres, an `int` in Python and a whole number in JSON, and a price of ¥1,000.5 is a 422.
+`Decimal` would also be exact, but it allows fractions that don't exist here and turns into a string
+or a float in JSON.
+
+- **Tax is integer arithmetic**, `(amount * 110 + 50) // 100`, the same on both sides.
+- **Each order line stores what was charged** (`line_total`), so no page works it out again.
+- **The migration shouldn't change a price silently:** a read-only query, run before deploying, counts
+  any value that isn't already whole yen. Existing orders are backfilled so their lines add up to
+  their totals.
+
+**Trade-off:** a currency with cents would need another change (storing the smaller unit).
+
+**Evidence:** the new formula gives the same yen as the old one for every price up to ¥200,000; a
+migration test covers the rounding, the backfill and the downgrade.
+
 <a id="analytics"></a>
 ## Analytics: a transactional outbox and an exactly-once ETL
 
@@ -326,6 +350,22 @@ commits, so a fan is never emailed about a purchase that rolled back.
   a low-traffic site would mostly miss the cache window anyway.
 - **Tests can't spend money.** Unit tests fake the Claude client wherever the call would run.
 
+<a id="api-types"></a>
+## The frontend's API types come from the backend's schema
+
+The two apps agreed on JSON shapes only by convention, so a renamed field showed up as a wrong number
+on a page. The backend now commits its OpenAPI schema (`openapi.json`), and its CI fails when the file
+doesn't match the app. The frontend generates TypeScript types from it, and its services call routes
+through them: renaming a route or a field fails the frontend's type check.
+
+**Trade-offs:** the repositories stay independent, so a backend change isn't blocked by the frontend;
+the frontend's CI only warns when the types are out of date. The migration is in phases, starting
+where a wrong field costs money: 74 of 93 components are still JavaScript.
+
+**Evidence:** ten simulated schema changes each fail the type check.
+Typing the pages also found real bugs, among them a PayPal ticket purchase that waited for a status
+no ticket has.
+
 <a id="testing"></a>
 ## Tests that must fail on the old code
 
@@ -341,6 +381,6 @@ Concrete habits that came out of that:
   a lost purchase, or a rate limiter that lets the wrong number through. That's how #38 was found.
 - **Contract tests** catch a route without a permission, or a translation key missing in one
   language.
-- **Both repositories run CI on every pull request:** backend lint, 879 unit and 677 integration
-  tests on real Postgres and Redis; frontend lint, 155 unit tests, the build and 95 mocked
+- **Both repositories run CI on every pull request:** backend lint, 1,088 unit and 688 integration
+  tests on real Postgres and Redis; frontend lint, type check, 164 unit tests, the build and 103 mocked
   end-to-end tests, plus a live end-to-end suite against a real backend.

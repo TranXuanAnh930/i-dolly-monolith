@@ -73,7 +73,7 @@ All web records are **DNS only** (grey cloud): Vercel and Render issue their own
   service containers, coverage uploaded to Codecov) on pushes and pull requests to `main`. After
   both pass on `main`, it calls Render's deploy hook if the `RENDER_DEPLOY_HOOK` secret is set.
   Render is also configured to redeploy on every commit to `main`.
-- **Frontend:** GitHub Actions runs lint, the unit tests, the build and the mocked Playwright
+- **Frontend:** GitHub Actions runs lint, the type check, the unit tests, the build and the mocked Playwright
   suite on pushes and pull requests to `main` and `develop`; Vercel builds and deploys through its
   Git integration.
 - **Releases:** work lands on `develop`; a release is one `release X.Y.Z` merge to `main` in each
