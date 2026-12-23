@@ -14,7 +14,9 @@
 抽選、RBAC、分析、定期ジョブ、負荷テスト、バグログの修正。
 
 **本番システムではありません。** 未完成の部分はドキュメントに明記しています
-（[現状とロードマップ](docs/status-and-roadmap_JP.md)）。現在のリリース: **1.6.0**（両アプリ）。
+（[現状とロードマップ](docs/status-and-roadmap_JP.md)）。現在のリリース: **1.7.0**（両アプリ）。
+**PayPal は Sandbox 環境のみで動作**し、照合処理は未実装です。PayPal 側で成功したキャプチャが
+こちらでコミットできなかった場合、自動では復旧されません。
 
 **🚀 ライブデモ** — [i-dolly-app.site](https://i-dolly-app.site) · API
 [api.i-dolly-app.site](https://api.i-dolly-app.site) · [API ドキュメント](https://api.i-dolly-app.site/docs)
@@ -36,7 +38,7 @@ API は Render の無料プランで動いており、15 分アクセスがな�
 | 問題 | 判断 | 裏付け |
 |---|---|---|
 | 何百人ものファンが同じ秒に同じ券種を買う | [決まった順序の行ロックと、ロック下でのルールの再確認](docs/engineering-decisions_JP.md#concurrency)、さらに [お金と席のルールすべての背後に Postgres のトリガー](docs/engineering-decisions_JP.md#rules-enforced-twice) | 25 席に 200 人 → ちょうど 25 件が売れ、175 件が `sold_out`。ロックを外すと競合テストが失敗 |
-| 約 50 件のリクエストの集中で API 全体が止まった（負荷テストで発見） | プールを大きくするのではなく、[ワーカースレッド数未満に抑える流入制御](docs/engineering-decisions_JP.md#sync-handlers) | 同時に 100 / 200 / 400 人: HTTP 500 が 80 件からエラー 0 に、p99 は 2 秒未満 |
+| 約 50 件のリクエストの集中で API 全体が止まった（負荷テストで発見） | プールを大きくするのではなく、[ワーカースレッド数未満に抑える流入制御](docs/engineering-decisions_JP.md#sync-handlers) | 同時に 100 / 200 / 400 人: HTTP 500 が 80 件からエラー 0 に、400 人時の p99 は 1.9 秒 |
 | レポートが購入手続きを遅くしてはいけない | `analytics` スキーマへの [トランザクションアウトボックス + exactly-once の ETL](docs/engineering-decisions_JP.md#analytics) | 300 件のイベントに 4 つの並行 ETL で各イベントを 1 回だけ集計。一括の途中で落ちても中途半端なファクトは残らない |
 | 粗いロールとコピーされたスコープの確認が、本当のデータ漏えいを隠していた | [権限はコードに、事務所ロールは 2 つの列に、デフォルト拒否の契約テスト](docs/engineering-decisions_JP.md#authorization) | owner / editor / viewer、招待、監査ログ。権限のないルートは CI で失敗 |
 | PayPal は、お金が動いていなくても「COMPLETED」と言うことがある | [注文ではなくキャプチャで判断](docs/engineering-decisions_JP.md#paypal-capture)、[イベントの台帳ではなくドメインから得る冪等性](docs/engineering-decisions_JP.md#webhooks) | `PENDING` のキャプチャは pending のまま（UI では「処理中」）。重複した Webhook は何もしない |
@@ -44,13 +46,13 @@ API は Render の無料プランで動いており、15 分アクセスがな�
 | データベースのコピーが漏れるとセッションを渡してしまう | [リフレッシュトークンを SHA-256 で保存](docs/engineering-decisions_JP.md#sessions)し、その場でマイグレーション | マイグレーションで誰もログアウトされず、リセットリンクは 1 回だけ使える |
 | Redis が落ちるとサイトが止まった | [Redis の使い道ごとに、どう機能を落とすかを決める](docs/engineering-decisions_JP.md#redis-outage) | ページは Postgres から作り、タイムアウトは 1 秒。黙って失敗するほうが悪い場所でだけ明確な 503 |
 
-## 数字で見る（リリース 1.6.0）
+## 数字で見る（リリース 1.7.0）
 
 | | バックエンド | フロントエンド |
 |---|---|---|
-| テスト | ユニット 879 件、本物の Postgres + Redis での結合 677 件、マイグレーションの往復 | ユニット 155 件、モックのエンドツーエンド 95 件、ライブのエンドツーエンドのスイート |
-| CI | すべての PR で lint + 両方のスイート | すべての PR で lint、ユニット、ビルド、エンドツーエンド |
-| 監査のバックログ | バグ 40 件を修正、未解決 3 件（`docs/bugs.md`） | — |
+| テスト | ユニット 1,088 件、本物の Postgres + Redis での結合 688 件、マイグレーションの往復 | ユニット 164 件、モックのエンドツーエンド 103 件、ライブのエンドツーエンドのスイート |
+| CI | すべての PR で lint + 両方のスイート | すべての PR で lint、型チェック、ユニット、ビルド、エンドツーエンド |
+| 監査のバックログ | バグ 42 件を修正、未解決 3 件（`docs/bugs.md`） | — |
 | 負荷テスト | キャッシュされた読み取り 650 件/秒（p99 約 300 ms）、同時 400 件の購入でエラー 0 | — |
 | スキーマ | 37 テーブル、1 本の直線的なマイグレーションチェーン、トリガーと `CHECK` 制約 | — |
 
@@ -70,7 +72,7 @@ API は Render の無料プランで動いており、15 分アクセスがな�
 |---|---|
 | [概要](docs/overview_JP.md) | ドメインとそのテーブル、アカウント種別と事務所ロール、機能、技術スタック |
 | [アーキテクチャとデータフロー](docs/architecture_JP.md) | システム構成図、バックエンドのレイヤー構造、キャッシュ付きの読み取り、モックおよび PayPal での購入、抽選処理、分析のパイプライン |
-| [設計判断](docs/engineering-decisions_JP.md) | 理由: ロック、トリガーによるバックストップ、流入制御、Redis 障害時の縮退、レート制限、認可、トークン、決済、アウトボックスと ETL、キャッシュ、論理削除、テスト |
+| [設計判断](docs/engineering-decisions_JP.md) | 理由: ロック、トリガーによるバックストップ、流入制御、Redis 障害時の縮退、レート制限、認可、トークン、決済、円の整数のお金、アウトボックスと ETL、スキーマから生成する API の型、キャッシュ、論理削除、テスト |
 | [ビジネスロジック](docs/business-logic_JP.md) | すべてのルールとデータベーストリガーによる裏付けの有無、抽選アルゴリズム、ステータスのライフサイクル |
 | [ユースケースフロー](docs/use-case-flows_JP.md) | エンドポイントごとの 7 つの流れ: パスワードリセット、購入手続き、抽選、一般販売チケット、公演の準備、発送、お問い合わせ |
 | [ローカルでの実行](docs/local-development_JP.md) | 両アプリを 1 コマンドで起動する Docker 構成、`.env` の要点、ポート、シードデータ、テストの実行 |
@@ -99,7 +101,7 @@ git clone --recurse-submodules https://github.com/TranXuanAnh930/i-dolly-monolit
 git submodule update --init --recursive
 ```
 
-各サブモジュールはそれぞれのリポジトリのコミットに固定されています（ここでは各 `main` の 1.6.0 リリース）。
+各サブモジュールはそれぞれのリポジトリのコミットに固定されています（ここでは各 `main` の 1.7.0 リリース）。
 `git submodule update --remote` で各サブモジュールの `main` の最新を取得します。
 
 ### Docker ですべてを起動する

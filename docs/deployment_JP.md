@@ -69,7 +69,7 @@ Web 用のレコードはすべて **DNS only**（グレーの雲）です: Verc
   （Postgres と Redis のサービスコンテナを使用し、カバレッジを Codecov にアップロード）を実行します。
   `main` で両方が通った後、`RENDER_DEPLOY_HOOK` シークレットが設定されていれば Render のデプロイフックを
   呼び出します。Render も `main` へのコミットごとに再デプロイするよう設定されています。
-- **フロントエンド:** GitHub Actions が `main` と `develop` への push とプルリクエストで、lint、ユニットテスト、
+- **フロントエンド:** GitHub Actions が `main` と `develop` への push とプルリクエストで、lint、型チェック、ユニットテスト、
   ビルド、モックの Playwright スイートを実行します。Vercel が Git 連携を通じてビルドとデプロイを行います。
 - **リリース:** 作業は `develop` に入り、リリースは各リポジトリでの `main` への `release X.Y.Z` のマージ 1 つです。
   先にバックエンド（デプロイ時にマイグレーションが実行される）、その後フロントエンド。各リポジトリの

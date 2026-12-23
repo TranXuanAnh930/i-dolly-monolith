@@ -113,6 +113,7 @@ cd i-dolly-frontend
 npm ci
 npm test
 npm run lint
+npm run typecheck
 ```
 
 ## 各アプリを個別に実行する

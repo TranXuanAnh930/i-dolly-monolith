@@ -95,7 +95,7 @@ PayPal 決済を備えています。最新かつ正確な範囲の
 | 認証 | JWT（python-jose、HS256）、passlib 経由の bcrypt |
 | 外部連携 | PayPal REST API（httpx）、Resend、Anthropic Claude API（FAQ 回答）、S3 互換ストレージ用の boto3 |
 | テストと CI | pytest — インメモリのフェイク Redis を使うユニットテスト、実際の Postgres と Redis に対する統合テスト、マイグレーションの往復。ruff、GitHub Actions、Codecov。フロントエンド: Vitest、Playwright（モックとライブ）。負荷テスト: `benchmark/`（httpx、asyncio） |
-| フロントエンド | Vue 3、Vite 5、Pinia、Vue Router 4、vue-i18n（`en`/`ja`）、Axios、Sass |
+| フロントエンド | Vue 3、TypeScript（サービス、ストア、金額を扱うページ。それ以外のコンポーネントはまだ JavaScript）、Vite 5、Pinia、Vue Router 4、vue-i18n（`en`/`ja`）、Axios、Sass |
 | ホスティング | Render（API、Celery ワーカー、Key Value/Redis）、Supabase、Vercel、Cloudflare DNS |
 
 詳細: [`i-dolly-backend/README.md`](https://github.com/TranXuanAnh930/i-dolly-backend#readme)
